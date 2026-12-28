@@ -128,8 +128,8 @@
     </select>
 
     <div class="group">
-      <span>速度: <b id="speedVal">20</b>x</span>
-      <input type="range" id="speedSlider" min="1" max="500" value="20">
+      <span>速度: <b id="speedVal">20x</b></span>
+      <input type="range" id="speedSlider" min="-10" max="500" value="20">
     </div>
 
     <div class="group">
@@ -185,6 +185,7 @@
   let isDrawMode = true;
   let isRunning = false;
   let stepsPerFrame = 20;
+  let lastStepTime = 0;
   let rule = "RL";
 
   const COLORS = [
@@ -321,11 +322,26 @@
     }
   }
 
-  function loop() {
+  function loop(timestamp) {
     if (!isRunning) return;
-    for (let i = 0; i < stepsPerFrame; i++) step();
-    render();
-    updateStats();
+
+    if (stepsPerFrame <= 0) {
+      // 慢動作模式：用時間間隔控制 (-10 = 1步/秒, 0 = 11步/秒)
+      const fps = Math.max(1, 11 + stepsPerFrame);
+      const interval = 1000 / fps;
+      if (timestamp - lastStepTime >= interval) {
+        step();
+        render();
+        updateStats();
+        lastStepTime = timestamp;
+      }
+    } else {
+      // 正常與加速模式：每幀走 stepsPerFrame 步
+      for (let i = 0; i < stepsPerFrame; i++) step();
+      render();
+      updateStats();
+    }
+
     requestAnimationFrame(loop);
   }
 
@@ -334,7 +350,10 @@
     isRunning = !isRunning;
     toggleBtn.textContent = isRunning ? "暫停" : "開始";
     toggleBtn.classList.toggle('primary', !isRunning);
-    if (isRunning) loop();
+    if (isRunning) {
+      lastStepTime = 0;
+      requestAnimationFrame(loop);
+    }
   });
 
   stepBtn.addEventListener('click', () => {
@@ -376,7 +395,12 @@
 
   speedSlider.addEventListener('input', (e) => {
     stepsPerFrame = parseInt(e.target.value, 10);
-    speedVal.textContent = stepsPerFrame;
+    if (stepsPerFrame <= 0) {
+      const fps = Math.max(1, 11 + stepsPerFrame);
+      speedVal.textContent = `${fps} 步/秒`;
+    } else {
+      speedVal.textContent = `${stepsPerFrame}x`;
+    }
   });
 
   zoomInBtn.addEventListener('click', () => setZoom(cellSize + 2));
