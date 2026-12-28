@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>蘭頓螞蟻模擬器 (偽無限版)</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: #121212;
+      color: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+    header {
+      padding: 8px 12px;
+      background: #1e1e1e;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #333;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .stats {
+      font-size: 14px;
+      font-weight: bold;
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .coord {
+      color: #a1a1a6;
+      font-size: 12px;
+      font-weight: normal;
+    }
+    .controls {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    button, select {
+      background: #2c2c2e;
+      color: white;
+      border: 1px solid #444;
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:active { background: #48484a; }
+    button.primary { background: #0a84ff; border-color: #0a84ff; font-weight: bold; }
+    button.active { background: #ff9f0a; border-color: #ff9f0a; color: #000; font-weight: bold; }
+    button.follow-active { background: #30d158; border-color: #30d158; color: #000; font-weight: bold; }
+    .group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      background: #2c2c2e;
+      padding: 3px 8px;
+      border-radius: 8px;
+      font-size: 12px;
+      border: 1px solid #444;
+    }
+    .group button {
+      padding: 2px 7px;
+      font-size: 14px;
+      font-weight: bold;
+      border: none;
+      background: #3a3a3c;
+    }
+    input[type="range"] { width: 80px; }
+    #canvas-container {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      touch-action: none;
+      background: #1a1a1c;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .hint {
+      position: absolute;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.75);
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 12px;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="stats">
+    <span>步數: <b id="stepCount">0</b></span>
+    <span class="coord" id="coordText">(0, 0)</span>
+  </div>
+
+  <div class="controls">
+    <button id="toggleBtn" class="primary">開始</button>
+    <button id="stepBtn">單步</button>
+    <button id="resetBtn">重置</button>
+
+    <button id="followBtn" class="follow-active">跟隨: 開</button>
+    <button id="zoomModeBtn">🔍 放大: 關</button>
+    <button id="drawModeBtn" class="active">✏️ 加方塊: 開</button>
+
+    <select id="ruleSelect">
+      <option value="RL">經典 (RL - 高速公路)</option>
+      <option value="LLRR">對稱方塊 (LLRR)</option>
+      <option value="RLR">混沌擴張 (RLR)</option>
+      <option value="LRRRRRLLR">實心三角 (LRRRRRLLR)</option>
+    </select>
+
+    <div class="group">
+      <span>速度: <b id="speedVal">20</b>x</span>
+      <input type="range" id="speedSlider" min="1" max="500" value="20">
+    </div>
+
+    <div class="group">
+      <span>縮放:</span>
+      <button id="zoomOutBtn">-</button>
+      <b id="zoomVal">6</b>px
+      <button id="zoomInBtn">+</button>
+    </div>
+  </div>
+</header>
+
+<div id="canvas-container">
+  <canvas id="gridCanvas"></canvas>
+  <div class="hint" id="hintText">✏️ 加方塊開：單指畫黑格 ｜ 關：單指拖曳平移 ｜ 雙指縮放</div>
+</div>
+
+<script>
+  const canvas = document.getElementById('gridCanvas');
+  const ctx = canvas.getContext('2d');
+  const container = document.getElementById('canvas-container');
+  const stepCountEl = document.getElementById('stepCount');
+  const coordText = document.getElementById('coordText');
+  const toggleBtn = document.getElementById('toggleBtn');
+  const stepBtn = document.getElementById('stepBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const followBtn = document.getElementById('followBtn');
+  const zoomModeBtn = document.getElementById('zoomModeBtn');
+  const drawModeBtn = document.getElementById('drawModeBtn');
+  const ruleSelect = document.getElementById('ruleSelect');
+  const speedSlider = document.getElementById('speedSlider');
+  const speedVal = document.getElementById('speedVal');
+  const zoomInBtn = document.getElementById('zoomInBtn');
+  const zoomOutBtn = document.getElementById('zoomOutBtn');
+  const zoomVal = document.getElementById('zoomVal');
+  const hintText = document.getElementById('hintText');
+
+  // 稀疏無限地圖：key = "x,y", value = state (Uint8 範圍)
+  let gridMap = new Map();
+  let ant = { x: 0, y: 0, dir: 0 };
+  let steps = 0;
+
+  // 視口相機（世界座標中心點與每格像素）
+  let camX = 0;
+  let camY = 0;
+  let cellSize = 6;
+  let dpr = 1;
+  let viewW = 0;
+  let viewH = 0;
+
+  // 模式狀態
+  let isFollowAnt = true;
+  let isZoomMode = false;
+  let isDrawMode = true;
+  let isRunning = false;
+  let stepsPerFrame = 20;
+  let rule = "RL";
+
+  const COLORS = [
+    "#FFFFFF", "#1C1C1E", "#FF3B30", "#34C759",
+    "#007AFF", "#FFCC00", "#AF52DE", "#FF9500", "#5AC8FA"
+  ];
+
+  function keyOf(x, y) {
+    return `${x},${y}`;
+  }
+
+  function getCell(x, y) {
+    return gridMap.get(keyOf(x, y)) || 0;
+  }
+
+  function setCell(x, y, state) {
+    const k = keyOf(x, y);
+    if (state === 0) gridMap.delete(k);
+    else gridMap.set(k, state);
+  }
+
+  function resizeCanvas() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    viewW = container.clientWidth;
+    viewH = container.clientHeight;
+    canvas.width = Math.max(1, Math.floor(viewW * dpr));
+    canvas.height = Math.max(1, Math.floor(viewH * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    render();
+  }
+
+  function resetSim() {
+    gridMap.clear();
+    ant = { x: 0, y: 0, dir: 0 };
+    camX = 0;
+    camY = 0;
+    steps = 0;
+    rule = ruleSelect.value;
+    updateStats();
+    render();
+  }
+
+  function setZoom(newSize) {
+    const clamped = Math.max(2, Math.min(28, Math.round(newSize)));
+    if (clamped !== cellSize) {
+      cellSize = clamped;
+      zoomVal.textContent = cellSize;
+      render();
+    }
+  }
+
+  function updateHint() {
+    if (isDrawMode) {
+      hintText.textContent = "✏️ 加方塊開：單指畫黑格 ｜ 雙指縮放 ｜ 關掉可單指拖曳";
+    } else {
+      hintText.textContent = "🖐️ 平移模式：單指拖曳看高速公路 ｜ 雙指縮放";
+    }
+  }
+
+  function updateStats() {
+    stepCountEl.textContent = steps.toLocaleString();
+    coordText.textContent = `(${ant.x}, ${ant.y}) · 已記 ${gridMap.size.toLocaleString()} 格`;
+  }
+
+  function step() {
+    const currentState = getCell(ant.x, ant.y);
+    const turn = rule[currentState % rule.length];
+
+    if (turn === 'R') ant.dir = (ant.dir + 1) % 4;
+    else if (turn === 'L') ant.dir = (ant.dir + 3) % 4;
+
+    const nextState = (currentState + 1) % rule.length;
+    setCell(ant.x, ant.y, nextState);
+
+    if (ant.dir === 0) ant.y -= 1;
+    else if (ant.dir === 1) ant.x += 1;
+    else if (ant.dir === 2) ant.y += 1;
+    else if (ant.dir === 3) ant.x -= 1;
+
+    steps++;
+  }
+
+  function render() {
+    if (isFollowAnt) {
+      camX = ant.x;
+      camY = ant.y;
+    }
+
+    // 背景為未走過的白格世界
+    ctx.fillStyle = COLORS[0];
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    const halfCols = Math.ceil(viewW / cellSize / 2) + 1;
+    const halfRows = Math.ceil(viewH / cellSize / 2) + 1;
+    const minX = Math.floor(camX) - halfCols;
+    const maxX = Math.floor(camX) + halfCols;
+    const minY = Math.floor(camY) - halfRows;
+    const maxY = Math.floor(camY) + halfRows;
+
+    const centerScreenX = viewW / 2;
+    const centerScreenY = viewH / 2;
+
+    // 僅繪製可視範圍內的非白格
+    for (const [k, state] of gridMap.entries()) {
+      const comma = k.indexOf(',');
+      const x = Number(k.slice(0, comma));
+      const y = Number(k.slice(comma + 1));
+      if (x < minX || x > maxX || y < minY || y > maxY) continue;
+
+      const sx = centerScreenX + (x - camX) * cellSize;
+      const sy = centerScreenY + (y - camY) * cellSize;
+      ctx.fillStyle = COLORS[state % COLORS.length];
+      ctx.fillRect(sx, sy, cellSize + 0.5, cellSize + 0.5);
+    }
+
+    // 繪製螞蟻（亮粉紅）
+    const antSX = centerScreenX + (ant.x - camX) * cellSize;
+    const antSY = centerScreenY + (ant.y - camY) * cellSize;
+    ctx.fillStyle = "#FF2D55";
+    ctx.fillRect(antSX, antSY, Math.max(2, cellSize), Math.max(2, cellSize));
+
+    // 輕微標示原點 (0,0) 十字參考
+    const origX = centerScreenX + (0 - camX) * cellSize;
+    const origY = centerScreenY + (0 - camY) * cellSize;
+    if (origX >= 0 && origX <= viewW && origY >= 0 && origY <= viewH) {
+      ctx.strokeStyle = "rgba(0, 122, 255, 0.25)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(origX - 6, origY);
+      ctx.lineTo(origX + 6, origY);
+      ctx.moveTo(origX, origY - 6);
+      ctx.lineTo(origX, origY + 6);
+      ctx.stroke();
+    }
+  }
+
+  function loop() {
+    if (!isRunning) return;
+    for (let i = 0; i < stepsPerFrame; i++) step();
+    render();
+    updateStats();
+    requestAnimationFrame(loop);
+  }
+
+  // 控制事件
+  toggleBtn.addEventListener('click', () => {
+    isRunning = !isRunning;
+    toggleBtn.textContent = isRunning ? "暫停" : "開始";
+    toggleBtn.classList.toggle('primary', !isRunning);
+    if (isRunning) loop();
+  });
+
+  stepBtn.addEventListener('click', () => {
+    if (isRunning) return;
+    step();
+    render();
+    updateStats();
+  });
+
+  resetBtn.addEventListener('click', () => {
+    isRunning = false;
+    toggleBtn.textContent = "開始";
+    toggleBtn.classList.add('primary');
+    resetSim();
+  });
+
+  followBtn.addEventListener('click', () => {
+    isFollowAnt = !isFollowAnt;
+    followBtn.classList.toggle('follow-active', isFollowAnt);
+    followBtn.textContent = isFollowAnt ? "跟隨: 開" : "跟隨: 關";
+    render();
+  });
+
+  zoomModeBtn.addEventListener('click', () => {
+    isZoomMode = !isZoomMode;
+    zoomModeBtn.classList.toggle('active', isZoomMode);
+    zoomModeBtn.textContent = isZoomMode ? "🔍 放大: 開" : "🔍 放大: 關";
+    setZoom(isZoomMode ? 14 : 6);
+  });
+
+  drawModeBtn.addEventListener('click', () => {
+    isDrawMode = !isDrawMode;
+    drawModeBtn.classList.toggle('active', isDrawMode);
+    drawModeBtn.textContent = isDrawMode ? "✏️ 加方塊: 開" : "✏️ 加方塊: 關";
+    updateHint();
+  });
+
+  ruleSelect.addEventListener('change', () => resetBtn.click());
+
+  speedSlider.addEventListener('input', (e) => {
+    stepsPerFrame = parseInt(e.target.value, 10);
+    speedVal.textContent = stepsPerFrame;
+  });
+
+  zoomInBtn.addEventListener('click', () => setZoom(cellSize + 2));
+  zoomOutBtn.addEventListener('click', () => setZoom(cellSize - 2));
+
+  // 螢幕座標 -> 世界格子座標
+  function screenToWorld(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    const wx = Math.floor(camX + (px - viewW / 2) / cellSize);
+    const wy = Math.floor(camY + (py - viewH / 2) / cellSize);
+    return { x: wx, y: wy };
+  }
+
+  // 觸控：單指畫黑格或平移 / 雙指縮放
+  let gestureMode = null; // 'draw' | 'pan' | 'pinch'
+  let lastTouchX = 0;
+  let lastTouchY = 0;
+  let initialPinchDist = null;
+  let initialCellSize = cellSize;
+
+  function getTouchDist(t1, t2) {
+    return Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
+  }
+
+  container.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (e.touches.length === 2) {
+      gestureMode = 'pinch';
+      initialPinchDist = getTouchDist(e.touches[0], e.touches[1]);
+      initialCellSize = cellSize;
+    } else if (e.touches.length === 1) {
+      const t = e.touches[0];
+      lastTouchX = t.clientX;
+      lastTouchY = t.clientY;
+      if (isDrawMode) {
+        gestureMode = 'draw';
+        const { x, y } = screenToWorld(t.clientX, t.clientY);
+        setCell(x, y, 1);
+        render();
+        updateStats();
+      } else {
+        gestureMode = 'pan';
+        isFollowAnt = false;
+        followBtn.classList.remove('follow-active');
+        followBtn.textContent = "跟隨: 關";
+      }
+    }
+  }, { passive: false });
+
+  container.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    if (gestureMode === 'pinch' && e.touches.length === 2 && initialPinchDist) {
+      const scale = getTouchDist(e.touches[0], e.touches[1]) / initialPinchDist;
+      setZoom(initialCellSize * scale);
+    } else if (gestureMode === 'draw' && e.touches.length === 1) {
+      const t = e.touches[0];
+      const { x, y } = screenToWorld(t.clientX, t.clientY);
+      setCell(x, y, 1);
+      render();
+      updateStats();
+    } else if (gestureMode === 'pan' && e.touches.length === 1) {
+      const t = e.touches[0];
+      const dx = t.clientX - lastTouchX;
+      const dy = t.clientY - lastTouchY;
+      camX -= dx / cellSize;
+      camY -= dy / cellSize;
+      lastTouchX = t.clientX;
+      lastTouchY = t.clientY;
+      render();
+    }
+  }, { passive: false });
+
+  container.addEventListener('touchend', (e) => {
+    if (e.touches.length === 0) {
+      gestureMode = null;
+      initialPinchDist = null;
+    }
+  });
+
+  // 滑鼠支援
+  let mouseAction = null;
+  let lastMouseX = 0;
+  let lastMouseY = 0;
+  canvas.addEventListener('mousedown', (e) => {
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
+    if (isDrawMode) {
+      mouseAction = 'draw';
+      const { x, y } = screenToWorld(e.clientX, e.clientY);
+      setCell(x, y, 1);
+      render();
+      updateStats();
+    } else {
+      mouseAction = 'pan';
+      isFollowAnt = false;
+      followBtn.classList.remove('follow-active');
+      followBtn.textContent = "跟隨: 關";
+    }
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!mouseAction) return;
+    if (mouseAction === 'draw') {
+      const { x, y } = screenToWorld(e.clientX, e.clientY);
+      setCell(x, y, 1);
+      render();
+      updateStats();
+    } else if (mouseAction === 'pan') {
+      camX -= (e.clientX - lastMouseX) / cellSize;
+      camY -= (e.clientY - lastMouseY) / cellSize;
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+      render();
+    }
+  });
+  window.addEventListener('mouseup', () => { mouseAction = null; });
+
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+  updateHint();
+  updateStats();
+</script>
+</body>
+</html>
