@@ -26,6 +26,7 @@
       border-bottom: 1px solid #333;
       flex-wrap: wrap;
       gap: 6px;
+      flex-shrink: 0;
     }
     .stats {
       font-size: 14px;
@@ -76,6 +77,21 @@
       border: none;
       background: #3a3a3c;
     }
+    .speed-input {
+      width: 66px;
+      background: #1c1c1e;
+      color: #ffffff;
+      border: 1px solid #555;
+      border-radius: 6px;
+      padding: 2px 6px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .speed-unit {
+      padding: 2px 5px;
+      font-size: 12px;
+      border-radius: 6px;
+    }
     input[type="range"] { width: 80px; }
     #canvas-container {
       flex: 1;
@@ -83,6 +99,7 @@
       overflow: hidden;
       touch-action: none;
       background: #1a1a1c;
+      min-height: 0;
     }
     canvas {
       display: block;
@@ -100,6 +117,78 @@
       font-size: 12px;
       pointer-events: none;
       white-space: nowrap;
+    }
+    footer.rule-footer {
+      padding: 8px 12px;
+      background: #1e1e1e;
+      border-top: 1px solid #333;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+      font-size: 12px;
+    }
+    .rule-editor {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .rule-input {
+      width: 120px;
+      background: #1c1c1e;
+      color: #ffffff;
+      border: 1px solid #555;
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    .preset-chips {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .preset-chip {
+      padding: 4px 8px;
+      font-size: 12px;
+      border-radius: 6px;
+      background: #2c2c2e;
+      border: 1px solid #444;
+      color: #e5e5ea;
+    }
+    .rule-legend {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      color: #d1d1d6;
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #2c2c2e;
+      border: 1px solid #3d3d40;
+      border-radius: 6px;
+      padding: 2px 6px;
+      font-size: 11px;
+    }
+    .swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      border: 1px solid rgba(255,255,255,0.35);
+      display: inline-block;
+    }
+    .rule-msg {
+      color: #ff9f0a;
+      font-size: 11px;
+      min-height: 14px;
     }
   </style>
 </head>
@@ -128,7 +217,12 @@
     </select>
 
     <div class="group">
-      <span>速度: <b id="speedVal">20x</b></span>
+      <span>速度:</span>
+      <input type="number" id="speedInput" class="speed-input" min="0.1" max="100000" step="any" value="20" inputmode="decimal">
+      <select id="speedUnit" class="speed-unit">
+        <option value="frame" selected>x/幀</option>
+        <option value="sec">步/秒</option>
+      </select>
       <input type="range" id="speedSlider" min="-10" max="500" value="20">
     </div>
 
@@ -143,8 +237,24 @@
 
 <div id="canvas-container">
   <canvas id="gridCanvas"></canvas>
-  <div class="hint" id="hintText">✏️ 加方塊開：單指畫黑格 ｜ 關：單指拖曳平移 ｜ 雙指縮放</div>
+  <div class="hint" id="hintText">✏️ 加方塊開：單指畫黑格 ｜ 雙指縮放 ｜ 關掉可單指拖曳</div>
 </div>
+
+<footer class="rule-footer">
+  <div class="rule-editor">
+    <strong>規則:</strong>
+    <input type="text" id="customRuleInput" class="rule-input" value="RL" maxlength="24" placeholder="輸入 R/L" autocomplete="off" autocapitalize="characters">
+    <button id="applyRuleBtn" class="primary">套用並重置</button>
+    <div class="preset-chips">
+      <button type="button" class="preset-chip" data-rule="RL">RL</button>
+      <button type="button" class="preset-chip" data-rule="RLLR">RLLR</button>
+      <button type="button" class="preset-chip" data-rule="LLRR">LLRR</button>
+      <button type="button" class="preset-chip" data-rule="RRLLLRLLLRRR">RRLLLRLLLRRR</button>
+    </div>
+    <span class="rule-msg" id="ruleMsg"></span>
+  </div>
+  <div class="rule-legend" id="ruleLegend"></div>
+</footer>
 
 <script>
   const canvas = document.getElementById('gridCanvas');
@@ -159,8 +269,13 @@
   const zoomModeBtn = document.getElementById('zoomModeBtn');
   const drawModeBtn = document.getElementById('drawModeBtn');
   const ruleSelect = document.getElementById('ruleSelect');
+  const customRuleInput = document.getElementById('customRuleInput');
+  const applyRuleBtn = document.getElementById('applyRuleBtn');
+  const ruleMsg = document.getElementById('ruleMsg');
+  const ruleLegend = document.getElementById('ruleLegend');
+  const speedInput = document.getElementById('speedInput');
+  const speedUnit = document.getElementById('speedUnit');
   const speedSlider = document.getElementById('speedSlider');
-  const speedVal = document.getElementById('speedVal');
   const zoomInBtn = document.getElementById('zoomInBtn');
   const zoomOutBtn = document.getElementById('zoomOutBtn');
   const zoomVal = document.getElementById('zoomVal');
@@ -184,14 +299,54 @@
   let isZoomMode = false;
   let isDrawMode = true;
   let isRunning = false;
-  let stepsPerFrame = 20;
+  let speedMode = 'frame'; // 'frame' | 'sec'
+  let speedValue = 20;
   let lastStepTime = 0;
+  let frameAccumulator = 0;
   let rule = "RL";
 
   const COLORS = [
     "#FFFFFF", "#1C1C1E", "#FF3B30", "#34C759",
     "#007AFF", "#FFCC00", "#AF52DE", "#FF9500", "#5AC8FA"
   ];
+
+  function renderRuleLegend() {
+    ruleLegend.innerHTML = '';
+    for (let i = 0; i < rule.length; i++) {
+      const turn = rule[i];
+      const nextIdx = (i + 1) % rule.length;
+      const item = document.createElement('span');
+      item.className = 'legend-item';
+      const swatch = document.createElement('span');
+      swatch.className = 'swatch';
+      swatch.style.background = COLORS[i % COLORS.length];
+      item.appendChild(swatch);
+      item.appendChild(document.createTextNode(`${i}:${turn === 'R' ? '右轉' : '左轉'}→${nextIdx}`));
+      ruleLegend.appendChild(item);
+    }
+  }
+
+  function syncRuleSelect(nextRule) {
+    const matched = Array.from(ruleSelect.options).some(opt => opt.value === nextRule);
+    if (matched) ruleSelect.value = nextRule;
+  }
+
+  function applyCustomRule(rawInput) {
+    const cleaned = String(rawInput || '').toUpperCase().replace(/[^RL]/g, '');
+    customRuleInput.value = cleaned;
+    if (!cleaned) {
+      ruleMsg.textContent = '請輸入至少一個 R 或 L';
+      return;
+    }
+    ruleMsg.textContent = '';
+    rule = cleaned;
+    syncRuleSelect(rule);
+    renderRuleLegend();
+    isRunning = false;
+    toggleBtn.textContent = "開始";
+    toggleBtn.classList.add('primary');
+    resetSim();
+  }
 
   function keyOf(x, y) {
     return `${x},${y}`;
@@ -223,7 +378,7 @@
     camX = 0;
     camY = 0;
     steps = 0;
-    rule = ruleSelect.value;
+    frameAccumulator = 0;
     updateStats();
     render();
   }
@@ -248,6 +403,25 @@
   function updateStats() {
     stepCountEl.textContent = steps.toLocaleString();
     coordText.textContent = `(${ant.x}, ${ant.y}) · 已記 ${gridMap.size.toLocaleString()} 格`;
+  }
+
+  function syncSliderFromSpeed() {
+    if (speedMode === 'sec') {
+      speedSlider.value = String(Math.max(-10, Math.min(0, Math.round(speedValue - 11))));
+    } else {
+      speedSlider.value = String(Math.max(1, Math.min(500, Math.round(speedValue))));
+    }
+  }
+
+  function applyTypedSpeed(commitClamp = false) {
+    const raw = parseFloat(speedInput.value);
+    if (!Number.isFinite(raw) || raw <= 0) {
+      if (commitClamp) speedInput.value = String(speedValue);
+      return;
+    }
+    speedValue = Math.min(100000, raw);
+    if (commitClamp) speedInput.value = String(speedValue);
+    syncSliderFromSpeed();
   }
 
   function step() {
@@ -325,21 +499,26 @@
   function loop(timestamp) {
     if (!isRunning) return;
 
-    if (stepsPerFrame <= 0) {
-      // 慢動作模式：用時間間隔控制 (-10 = 1步/秒, 0 = 11步/秒)
-      const fps = Math.max(1, 11 + stepsPerFrame);
-      const interval = 1000 / fps;
-      if (timestamp - lastStepTime >= interval) {
-        step();
+    if (speedMode === 'sec') {
+      if (lastStepTime === 0) lastStepTime = timestamp;
+      const interval = 1000 / Math.max(0.1, speedValue);
+      const elapsed = Math.min(2000, timestamp - lastStepTime);
+      const count = Math.floor(elapsed / interval);
+      if (count > 0) {
+        for (let i = 0; i < count; i++) step();
+        lastStepTime += count * interval;
         render();
         updateStats();
-        lastStepTime = timestamp;
       }
     } else {
-      // 正常與加速模式：每幀走 stepsPerFrame 步
-      for (let i = 0; i < stepsPerFrame; i++) step();
-      render();
-      updateStats();
+      frameAccumulator += speedValue;
+      const count = Math.floor(frameAccumulator);
+      if (count > 0) {
+        frameAccumulator -= count;
+        for (let i = 0; i < count; i++) step();
+        render();
+        updateStats();
+      }
     }
 
     requestAnimationFrame(loop);
@@ -367,6 +546,9 @@
     isRunning = false;
     toggleBtn.textContent = "開始";
     toggleBtn.classList.add('primary');
+    rule = ruleSelect.value;
+    customRuleInput.value = rule;
+    renderRuleLegend();
     resetSim();
   });
 
@@ -391,16 +573,60 @@
     updateHint();
   });
 
-  ruleSelect.addEventListener('change', () => resetBtn.click());
+  ruleSelect.addEventListener('change', () => {
+    rule = ruleSelect.value;
+    customRuleInput.value = rule;
+    ruleMsg.textContent = '';
+    renderRuleLegend();
+    isRunning = false;
+    toggleBtn.textContent = "開始";
+    toggleBtn.classList.add('primary');
+    resetSim();
+  });
+
+  applyRuleBtn.addEventListener('click', () => applyCustomRule(customRuleInput.value));
+  customRuleInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      applyCustomRule(customRuleInput.value);
+      customRuleInput.blur();
+    }
+  });
+  document.querySelectorAll('.preset-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      customRuleInput.value = btn.dataset.rule;
+      applyCustomRule(btn.dataset.rule);
+    });
+  });
+
+  speedInput.addEventListener('input', () => applyTypedSpeed(false));
+  speedInput.addEventListener('change', () => applyTypedSpeed(true));
+  speedInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      applyTypedSpeed(true);
+      speedInput.blur();
+    }
+  });
+
+  speedUnit.addEventListener('change', () => {
+    speedMode = speedUnit.value;
+    lastStepTime = 0;
+    frameAccumulator = 0;
+    syncSliderFromSpeed();
+  });
 
   speedSlider.addEventListener('input', (e) => {
-    stepsPerFrame = parseInt(e.target.value, 10);
-    if (stepsPerFrame <= 0) {
-      const fps = Math.max(1, 11 + stepsPerFrame);
-      speedVal.textContent = `${fps} 步/秒`;
+    const val = parseInt(e.target.value, 10);
+    if (val <= 0) {
+      speedMode = 'sec';
+      speedValue = Math.max(1, 11 + val);
     } else {
-      speedVal.textContent = `${stepsPerFrame}x`;
+      speedMode = 'frame';
+      speedValue = val;
     }
+    speedUnit.value = speedMode;
+    speedInput.value = String(speedValue);
+    lastStepTime = 0;
+    frameAccumulator = 0;
   });
 
   zoomInBtn.addEventListener('click', () => setZoom(cellSize + 2));
@@ -520,6 +746,7 @@
   window.addEventListener('mouseup', () => { mouseAction = null; });
 
   window.addEventListener('resize', resizeCanvas);
+  renderRuleLegend();
   resizeCanvas();
   updateHint();
   updateStats();
